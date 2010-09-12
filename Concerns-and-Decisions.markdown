@@ -6,8 +6,8 @@ decisions regarding Strata.
 
 ## Bit Packing
 
-I'm creating a bit packing library named [node-packet](http://github.com/bigeasy/node-packet)
-so that that bit packing of branch and leaf user records can be expressed with a
+Strata uses the [node-packet](http://github.com/bigeasy/node-packet) library so
+that that bit packing of branch and leaf user records can be expressed with a
 pattern along the lines of Perl pack and unpack.
 
 ## Caching
