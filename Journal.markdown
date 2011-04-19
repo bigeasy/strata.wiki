@@ -1,6 +1,37 @@
 My secret developers journal, where I scribble down all my deepest, darkest
 Strata secrets.
 
+### Tue Apr 19 12:14:38 CDT 2011
+
+The tiers are going to be arrays. To create a special sort of tier, you augment
+it. Strata will read arrays using index. Ah, no.
+
+Better still to have an array like interface, but use a `get` method. Then, if
+we ever do want to do memory mapped b-trees, with binary records, that must
+remain sorted in memory, we have a way to get there, but we can use arrays while
+developing the tree using the im memory I/O strategy..
+
+Also, when writing memory mapped, you are writing in place. You're going to need
+a write ahead log somewhere. I believe there's a way to preserve the index. It
+is a matter of making the final writes change state, but keeping the pointers
+somewhere, say when draining the root tier, you overwrite the first two
+branches, but leave the rest of the tier in place. If you fail you can see if
+the tree is copacetic. Can't we also keep counts in the tiers?
+
+Oh, or you could keep back pointers to parents in children, so that, so long as
+you can get to the left most tier you can iterate through all of the tiers,
+perhaps quickly becasue you're only reading a little header of each leaf.
+
+Anyway, syncing two records ought to be atomic enough. If not, then we must be
+able to detect a bad tree and rebuild it.
+
+### Sun Apr 17 02:33:50 CDT 2011
+
+I really need to get this away from the Java code. Looking at it, my mind keeps
+boggling at the complexity. All those many lines of code to preserve the type
+information. It really hurts to think of that complexity because it consumed so
+much of my time and effort.
+
 ### Sat Apr 16 15:19:40 CDT 2011
 
 Plan to punt to the filesystem on stroage, under the assumption that the
