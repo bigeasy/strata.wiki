@@ -25,6 +25,135 @@ perhaps quickly becasue you're only reading a little header of each leaf.
 Anyway, syncing two records ought to be atomic enough. If not, then we must be
 able to detect a bad tree and rebuild it.
 
+<br>
+
+It occurs to me that things could be simplier if instead of splitting on the way
+down, one notes the path one took on the way down and splits only if leaf tier
+is ready to split on a second pass. There will come a time when the root tier is
+populated. At that time, the data structure is no longer concurrent. Every time
+we go down the tree for insertion, we look the root, even if we find out we have
+to unlock it before we're through.
+
+This also means that all inserts and deletes could be done under shared locks,
+since the updates themsleves are going to happen in the single thread, and do
+not dependend on the state above.
+
+Thus, we can keep the sizes of the tiers above us and create a split plan. The
+most common split plan will be, no split needed. When a split is needed, we
+descend the tree locking tiers according to our split plan. When we reach a tier
+that has a different number of records than when we created the split plan, we
+know our split plan is junk, and we ignore. But, all along we were building a
+new split plan, just in case, so we hold our locks (rather than unwinding them)
+and continue down the tree. We check to see if we have a new split plan that
+requires splits. If so, we undo all our locks and go down the tree again. We
+repeat until we actually perform a split plan or no split plan is necessary.
+
+This is going to be simplier because it will not require unwinding locks. We're
+already doing the retried descent trick to reap lonely tiers, so at some point I
+already decided that this was okay. And it is okay, since that path needing a
+split is going to be hot, in memory
+
+Funny, but the trolls in my head are screaming, "DRY, DRY, DRY!" Except that I'm
+not repeating myself, the algorithm is. The trolls in my head, the inner troll.
+That is like the animal, Resistance, in the War of Art. They've been able to
+guide my development when deveoping in Java.
+
+<br>
+
+Methodologies devolve [into superstition](https://twitter.com/bigeasy/status/60522190784827392).
+
+<br>
+
+When I look at what Strata was, everytime to I have to dip into the Java to
+remind myself of something, I cringe. All those artifacts. All those many little
+classes that exist solely to preserve type safety. How are you to read a program
+written in this way? You can't print it. It's a hundred pages, most of which is
+interface definition and re-definition. Dozens of little classes that serve as
+type shims and type transforms. Patterns, patterns, patterns. The algorithm is
+impossible to see.
+
+<br>
+
+Now it makes a lot of sense, the secondary descent or the split plan, since I
+can now see how a primary index can act as its own write-ahead log, with our
+punt to the file system strategy. The records get appended to the last leaf,
+which means that it is essentially appeneding to a file. We can sync this
+frequesntly to get our log.
+
+We don't have any locks, really, until the last page is full, and then its time
+to split, but at that point, we can really stop the show, since splits are
+infrequent compared to inserts, and merges in this use case are almost never.
+
+When we lock to stop the show, out leaves are already flushed. We only need to
+sort out the inner tiers, then flush those.
+
+We can keep a reference to the first leaf, which is never changed. In the
+current algorithm, it will always exist, being the default if the child is
+empty, so our tree is a built on top of a linked list that is our write ahead
+log.
+
+It is not going to cost anything to keep a reference to the parent in storage,
+so we can use that find our way back up the tree during a recovery. We could
+even keep a log of tree operations prior to manipulating the tree. In fact,
+that's what we do, write out our operations to a temporary file. Rename the
+file. Perform the operations. Unlink the file. Expensive, but infrequnet and
+very easy to comprehend.
+
+Makes it difficult to continue with this current implementation which is so
+complicated.
+
+If we are storing in file sorted, using memory mapped files, writes are going to
+be much more fragile. Levels of indirection, the tail of the tier is the
+positions of the ordered records, while the records themselves are appended, at
+times stomping on the ordered part, causing it to be rewritten. A bad page will
+only mean sorting out that page.
+
+I can't imagine a world in which you wouldn't hand over the minutae to the file
+system. Attempting to manage blocks yourself within a larger file is a losing
+proposition, or an area of study for someone who was bitten by the problem.
+
+Memory mapped files, then, would have two files for each page, records and
+order. Order is getting shuffled around constantly, while the records are not.
+The records can be non-binary, actually, or the could be binary.
+
+Oh, my. With an order table, we can use JSON for record storage and use memory
+mapped files to get to our records and punt memory management to the kernel.
+
+Write the record first to the file. Sync it so we know its there. Insert the
+position into the order table. Now, when we create a new Strata, and it opens up
+the page, it works it's way back from the end of the page, checking that the
+reocrds are in the correct spot in the order table, maybe checking a dozen or so
+to sure.
+
+If locality of reference is important, then we can copy over the contents of the
+pgae into a new page in the order in the order table.
+
+In fact, when the tiers are logs, we can always find the last operation on the
+tier, and from there we can check that the operation completed.
+
+For example, an inner tier split will first create the right side tier, which is
+unlinked, so no one sees it. Fail now and it is a garbage file. At startup, we
+can walk back through the tier files. How do we collect it? We can write the
+initial size in the header and if it is that size, then we know it is very
+young, but it might also be an archive. We can write an id in the header, but we
+don't know that this is going to be incremental. We can write a success record
+at the very end when the operation is over? That is easier to find.
+
+Memory mapping only really makes sense, though when we have really big files, so
+there may be some desire to put everything in one crazy big file. We add to the
+end of the file and remove from the front for garbage collection. This is a
+strategy for files that tend to only grow. We can make the leaves one big
+indexed log and memory map it, for appending trees. When the primary key is auto
+incremented or a timestamp, this is possible.
+
+But, by managing inner tiers in some fashion, we're getting into creating our
+own cleanup, when we could rely on the filesystem.
+
+<br>
+
+Okay. I don't know where I'm getting the notion that memory mapping is only good
+for big files. Probably some Javadoc somewhere.
+
 ### Sun Apr 17 02:33:50 CDT 2011
 
 I really need to get this away from the Java code. Looking at it, my mind keeps
