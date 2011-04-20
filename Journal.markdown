@@ -154,6 +154,25 @@ own cleanup, when we could rely on the filesystem.
 Okay. I don't know where I'm getting the notion that memory mapping is only good
 for big files. Probably some Javadoc somewhere.
 
+<br>
+
+The bugs I'm finding are telling me that the Java code never worked. I don't
+believe I ever got it working again after my last "refactoring".
+
+<br>
+
+Write locking in the way down during an operation is the wrong way to go. We
+don't know if we need those locks until we complete our operation. The retry
+method is going to be just as fast. The retry, if it is moot is as fast as a
+read. It will probably fail fast, especially if we read lock, check the size,
+then upgrade at the first level we need to check for split or merge. There
+after we can be exclusive, but if that first one has changed, we leave it read
+and create our subseusent plan, which is probably a do-nothing plan.
+
+Locking for mutation on the way down is the wrong thing. You know it, I know it,
+and the American people know it. Don't preserve it when you move in a new
+direction, since it will be convoluted.
+
 ### Sun Apr 17 02:33:50 CDT 2011
 
 I really need to get this away from the Java code. Looking at it, my mind keeps
