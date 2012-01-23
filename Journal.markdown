@@ -1,6 +1,221 @@
 My secret developers journal, where I scribble down all my deepest, darkest
 Strata secrets.
 
+### Fri Jan 20 00:19:16 UTC 2012
+
+#### Mutate and Balance in a Single Pass
+
+In traditional b-tree literature, one of the properties of efficency of the
+b-tree is that you can split the nodes of the b-tree by traversing back up the
+tree splitting full nodes after an insert.
+
+In a concurrent implementation, however we need to lock the the parent of the
+first page to split. This makes that efficent property inefficent.
+
+As in most b-tree literature, I'm going to use split as an example in describing
+exclusive lock strategies, and then wave my hands and say that merge is pretty
+much the same thing. That is, I'm going to lie to you. (Waves hands.)
+
+In reality, you don't know that a page needs to be merged simply by visting it.
+You will only know that it needs to merge by looking at the page and both its
+left and right sibling pages.
+
+##### Exclusive Write Locks on the Way Down
+
+Balancing on Insert or Delete
+
+If we wanted to take advantage of the fact that we can determine the pages that
+need to be split while we descend the tree, to split the pages on the way back
+up the tree, we will need to lock those pages as we see them.
+
+To prevent deadlock, we've established an ordering of lock acquisition. A
+descent can obtain a lock the child or right sibling of a page on which it holds
+a lock. We are always moving top down, or left right.
+
+We may make a list of pages we need to split on the way down, but we won't be
+able to back to obtain exclusive locks on them. We can only obtain a lock on a
+page if we hold a lock to its left sibling or parent. We release the parent lock
+as part of traversal to keep the b-tree lively. The only way to implement insert
+and split in a single pass is to hold the locks on the way down.
+
+We'd hold them in a queue. When we completed our insert, we'd have to upgrade
+our read locks to exclusive locks, moving forward through the queue performing
+the upgrades. Then we'd move backwards through the queue performing splits.
+
+When you upgrade from read to write, you're not garaunteed to be first descent
+to get the upgrade. Another descent might get the upgrade, alter the pages of
+interest, and render your plan for balancing the tree invalid.
+
+To prevent this, we could upgrade from shared to exclusive the first time we
+encouter a full page. After we've obtained our exclusive lock, we know that
+we've blocked any other descents from descending into the sub-tree, so our plan
+for balance will remain valid as we descend the tree, creating a queue of
+exclusively locked pages to split.
+
+However, If any decendant page of the exclusively locked page is not full, the
+exclusively locked page will not be split, so we have to empty our queue of
+exclusively locked pages, releasing the exclusive locks abtained along the way.
+We have wasted our time waiting on those exclusive locks, while making every
+other desecent that follows in our path page wait for us to waste our time.
+
+If it were the case that the full page with the potential to split were the root
+branch page, then our entire b-tree would be locked exclusively for each insert,
+until the b-tree grew to the point there the root page split. We can hardly call
+that an efficency.
+
+With our queue of read locks, we'd have to re-test the conditions after we
+obtained exclusive locks. We could them proceed to split, if none of the pages
+involved had changed.
+
+At this point however, we've created quite an aparatus to take advantage of a
+supposedly convienent side-effect of desending the tree for insert. We've added
+a lot of complexity to the act of insertion.
+
+The best part is, it is only for insertion and split that this effeciency
+applies. You can't determine if a page needes to be merged without also looking
+at its siblings. You can't merge a page with its left sibling without first
+visiting that sibling through a descent of the tree.
+
+It might be possible to do delete and merge in a single pass with a different
+b-tree structure, one with cached pages sizes, or page sizes kept in the parent,
+but not with the b-tree structure we've chosen here.
+
+Instead, we balance our tree as a separate step from changing its size. We first
+insert or delete a record. We then split or merge the pages if we determine that
+it is necessary.
+
+#### Balancing in a Single Pass
+
+We will know that split is necessary when we have filled a leaf page beyond its
+capacity. If the parent of the leaf page is at capacity, splitting the leaf page
+will put the parent of the leaf page beyond its capacity, and it too will need
+to be split.
+
+After insert, when we know that a split is necessary, we descend the tree again,
+this time with an intent to split the leaf page. Because we are a concurrent
+data structure, we might have two inserts complete at the same time, initiating
+two splits. The split operation will check that the split is still necessary.
+
+Now we are faced with the same temptation to employ for the efficencies we've
+weighed. Should we attempt to perform all the necessary splits in a single pass?
+
+We know there will be at least one split, so if we lock exclusively on the way
+down, we know that at least one of those locks is necessary.
+
+We still face the condition where the leaf is full beyond capacity, the root is
+at capacity, but the branch page between them is below capacity. We will detect
+that the root has the potenital to split, lock it exclusively, but then find
+that the lock was unnecessary because it will not actually split.
+
+This unnecsssary lock won't occur at every insert however, only at every leaf
+split.
+
+In order to determine if splitting in a single pass after insert is worth are
+while, lets look at how we would split in multiple passes.
+
+### Thu Jan 19 22:29:47 UTC 2012
+
+#### Traversal Rules
+
+Oddly, some of the rules here may not be necessary. I've often been unable to
+express my designs, because the rules that I'm following may be too many.  It
+may be the case that you could remove one of the rules, and still deadlock will
+never occur. I'm not trying to define the mininum requirements to prevent
+deadlock. Any set of requirements that prevent deadlock will do. A handful of
+requirements too many doesn't matter, so long as I get the desired behavior our
+of the implementation.
+
+If one of them prevented a necessary b-tree operation, I'd think hard about how
+to do without. It could be the case that the requirement is obviously
+unnecessary to prevent deadlock, but I won't see its uselessness until there is
+a reason to see its uselessness.
+
+I'm not adding rules to be on the safe side. An unnecessary rule is unnecessary.
+Claiming that an unnecessary rule exists to err on the side of caution, is to
+imply that you're not open to hearing about how it is not necessary. It is
+defensive.
+
+It is an interesting exercise in admonishment oriented programming to consider
+how I'd fret about being told that something that has no ill effect is
+unnecessary.
+
+I've learned that it is good to question your assumptions, because you may
+discover new utility behind those assumptions. It is easy to make yourself a
+useless, undirected fop, if you take this too far, but being resolute doesn't do
+you much good in software. It truly limits your potential.
+
+Java has cubicles built right into the language. It is admonishment oriented
+programming at its finest. C++ is full of admonishments, but those admonishments
+are backed by a standard, and by real world experience in developing C++ code
+designed to run across architectures. Java has admonishments for the sake of
+having admonishments to deliver.
+
+One of the things that strikes me about my implementation is how much time I
+spend in Java worrying about encapsulation. As if any component within the
+b-tree could be reused. That some day, I'd be creating a linked list, and say,
+oh, hey, a node is a node. I can repackage the b-tree page to be an in memory
+node, for any linked data structure.
+
+In fact, I did break the b-tree up into separate projects. File backed data
+storage was a separate project, as was a file structure that acted as a malloc
+for a file, because it wouldn't do to create a directory on the file system, the
+b-tree would have to implement journaling on its own. Otherwise, how could it be
+write once, run everywhere?
+
+Not sure what I was thinking, really. Because I was rational, except when I
+thought about all the admonishments I'd hear when I produced it.
+
+### Sat Dec 10 06:10:25 UTC 2011
+
+Now that I'm not spending all of my energy thinking about storage, it gets easy
+to imagine different ways to organize the tree. Merging leaves that are in
+separate trees, for example, would be noticing a piviot located at the beginning
+or the end of an inner tier on the way down, then going in both directions.
+
+But, I don't have anything working now, and I've not been able to finish this in
+eight years, so I'm going to try to design this with my thoughts from the Java
+world.
+
+Oh, all the things that I was thinking, making things swappable, pluggable,
+which is all nouns, and not verbs.
+
+Okay. The only thing that we need to figure out for the subsequent pass is the
+bottleneck tier, the one that needs to be locked to squeeze out the rest. When
+that is locked, we can get down to the leaf that needs to split, figure out of
+we want to merge to the left or right, or if is at the end of the tier...
+
+Actually, we need to know where we might swap, that is, it is not the first one
+that needs to be broken, it is the pivot, so we are going to need to know if
+we're going to need to swap.
+
+When we are merging to the left, it is easy, we know how to find the pivot on
+the way down.
+
+Okay. If an item is a pivot, then it is the first item in a list. This matters
+if we are deleting because we need to swap the pivot. If we are looking to
+expand a leaf tier so it splits, then it needs to only be in the first tier, it
+doesn't have to be the first item.
+
+If go to the left most in a tier, or the right most in a tier, we need to lock
+the parent. Chaning the structure of the tree is only a matter of changing the
+pivot. Thus we have a full leaf, we can split it, we could give some of it to a
+neighbor. It is merge, where we want to merge with a neighbor, we can reach a
+case where we've created leaves that won't merge.
+
+Also, how do we merge inner tiers?
+
+We can merge everything at once. Or we can merge on each pass. Each merge is a
+new descent, in order to find the best candidate for merge.
+
+Or you have a merging timer. Oh, how easy is that? Have a worker that does the
+merge. Oh, how easy is that?
+
+### Fri Dec  9 12:43:31 UTC 2011
+
+Append mode, for ordered data. Test leaf reading by calling directly, by also
+having a hidden option to passing variables for tuning. Use this in production
+somewheres, like behind prolific.
+
 ### Tue Apr 19 12:14:38 CDT 2011
 
 The tiers are going to be arrays. To create a special sort of tier, you augment
