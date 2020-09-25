@@ -1,6 +1,21 @@
 My secret developers journal, where I scribble down all my deepest, darkest
 Strata secrets.
 
+### Thu Sep 24 19:56:10 CDT 2020
+
+It might be nice to have destruction of a `Strata` not prevent additional
+searches, only to stop appending and housekeeping. This may simplify the
+shutdown of Amalgamate based databases where we'd like to object to the user
+continuing to write to staging trees, but we ourselves would like to continue to
+read from staging trees to perform a final amalgamation at shutdown.
+
+That is the purpose of this entry, but I'll note that I do want an internal
+means of testing data races, and that I'd like to defer the housekeeping queue
+at shutdown, create a log of keys of pages that are in the housekeeping queue
+to be resumed at the next startup. Now that we're getting into ever more mature
+applications (yet still alpha applications) we seek the ability to have varying
+degrees of shutdown, hard to soft.
+
 ### Fri Jan 20 00:19:16 UTC 2012
 
 #### Mutate and Balance in a Single Pass
